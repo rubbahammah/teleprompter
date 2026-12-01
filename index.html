@@ -2,152 +2,500 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Mobile Teleprompter & Video Recorder</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>Teleprompter Studio</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.js"></script>
   <style>
+    :root {
+      --cc-cyan: #00F2EA;
+      --cc-red: #FE2C55;
+    }
+    html, body {
+      height: 100dvh;
+      overscroll-behavior: none;
+      -webkit-tap-highlight-color: transparent;
+      background: #000;
+    }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* Smooth CapCut edge fade inside floating prompter */
+    .prompter-mask {
+      -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 16%, black 82%, transparent 100%);
+      mask-image: linear-gradient(to bottom, transparent 0%, black 16%, black 82%, transparent 100%);
+    }
+
+    /* Custom CapCut range sliders */
+    input[type="range"].cc-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.22);
+      outline: none;
+    }
+    input[type="range"].cc-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #00F2EA;
+      border: 2px solid #ffffff;
+      box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5);
+      cursor: pointer;
+    }
+
+    @keyframes popCountdown {
+      0% { transform: scale(0.5); opacity: 0; }
+      35% { transform: scale(1.12); opacity: 1; }
+      80% { transform: scale(1); opacity: 1; }
+      100% { transform: scale(0.85); opacity: 0; }
+    }
+    .animate-countdown {
+      animation: popCountdown 0.95s ease-out forwards;
+    }
   </style>
 </head>
-<body class="bg-slate-950 text-slate-100 font-sans min-h-screen overflow-hidden select-none">
+<body class="bg-black text-white font-sans overflow-hidden select-none">
 
-  <!-- SETUP VIEW -->
-  <div id="setupView" class="flex flex-col h-screen p-5 max-w-lg mx-auto">
-    <header class="py-4 border-b border-slate-800 flex items-center justify-between">
-      <h1 class="text-xl font-bold tracking-tight text-white flex items-center gap-2">
-        <span class="w-3 h-3 rounded-full bg-red-500 animate-pulse"></span>
-        Video Teleprompter
-      </h1>
-      <span class="text-xs bg-slate-800 text-slate-400 px-2.5 py-1 rounded-full border border-slate-700">Editor-Ready MP4</span>
-    </header>
+  <!-- MAIN CAMERA STUDIO -->
+  <div id="studioRoot" class="relative w-screen h-[100dvh] bg-black overflow-hidden">
 
-    <div id="downloadBanner" class="hidden mt-3 p-3 bg-emerald-950/80 border border-emerald-600 rounded-xl flex items-center justify-between">
-      <span id="downloadInfo" class="text-xs font-medium text-emerald-200">Recording ready!</span>
-      <a id="downloadBtn" download="teleprompter-recording.mp4" class="bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 rounded-lg text-xs font-semibold text-white transition">Save Video (.mp4)</a>
+    <!-- Live Camera Feed -->
+    <video id="cameraPreview" autoplay playsinline muted class="absolute inset-0 w-full h-full object-cover transform -scale-x-100 z-0"></video>
+
+    <!-- Subtle top/bottom vignette for icon legibility -->
+    <div class="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/70 to-transparent z-10"></div>
+    <div class="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/85 via-black/40 to-transparent z-10"></div>
+
+    <!-- 3x3 Framing Grid Overlay -->
+    <div id="gridOverlay" class="hidden pointer-events-none absolute inset-0 z-10 grid grid-cols-3 grid-rows-3">
+      <div class="border-r border-b border-white/20"></div>
+      <div class="border-r border-b border-white/20"></div>
+      <div class="border-b border-white/20"></div>
+      <div class="border-r border-b border-white/20"></div>
+      <div class="border-r border-b border-white/20"></div>
+      <div class="border-b border-white/20"></div>
+      <div class="border-r border-white/20"></div>
+      <div class="border-r border-white/20"></div>
+      <div></div>
     </div>
 
-    <div class="flex-1 flex flex-col mt-4 gap-3 overflow-hidden">
-      <label class="text-xs font-semibold uppercase tracking-wider text-slate-400">Prompter Script</label>
-      <textarea id="scriptInput" class="w-full flex-1 bg-slate-900 border border-slate-800 rounded-xl p-4 text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none text-base leading-relaxed" placeholder="Type or paste your script here...">Welcome to your mobile teleprompter!
+    <!-- Camera Permission Gate (Shown only if camera needs manual trigger/permission) -->
+    <div id="permissionGate" class="hidden absolute inset-0 z-50 bg-zinc-950/95 backdrop-blur-xl flex flex-col items-center justify-center p-6 text-center">
+      <div class="w-16 h-16 rounded-2xl bg-zinc-900 border border-white/10 flex items-center justify-center mb-4 shadow-2xl">
+        <svg class="w-8 h-8 text-[#00F2EA]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+        </svg>
+      </div>
+      <h1 class="text-lg font-bold tracking-tight mb-1">Enable Camera & Microphone</h1>
+      <p id="permissionMsg" class="text-xs text-zinc-400 max-w-xs mb-6 leading-relaxed">
+        Allow camera and audio access to record MP4 clips with the floating teleprompter.
+      </p>
+      <button id="enableCamBtn" class="px-6 py-3 rounded-full bg-[#00F2EA] text-black font-bold text-sm tracking-wide active:scale-95 transition shadow-lg shadow-[#00F2EA]/25">
+        Open Camera Studio
+      </button>
+    </div>
 
-Paste your script here, set your scroll speed, and tap 'Launch Camera & Prompter'.
+    <!-- Center Countdown Overlay -->
+    <div id="countdownOverlay" class="hidden pointer-events-none absolute inset-0 z-40 flex items-center justify-center">
+      <span id="countdownNumber" class="text-8xl font-black text-white drop-shadow-[0_4px_24px_rgba(0,0,0,0.85)]">3</span>
+    </div>
 
-Your front camera displays behind the script so you maintain eye contact while recording.</textarea>
+    <!-- TOP HEADER BAR -->
+    <div class="absolute top-0 inset-x-0 z-30 flex items-center justify-between px-4 pt-3 pb-2" style="padding-top: max(0.75rem, env(safe-area-inset-top));">
+      <!-- Left: Reset Script Position -->
+      <button id="topResetBtn" class="w-9 h-9 rounded-full bg-black/50 backdrop-blur-md border border-white/10 flex items-center justify-center active:scale-90 transition" title="Reset Script to Top">
+        <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+        </svg>
+      </button>
 
-      <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-4 space-y-4">
-        <div>
-          <div class="flex justify-between text-xs text-slate-400 mb-1">
-            <span>Scroll Speed</span>
-            <span id="speedDisplay" class="font-bold text-blue-400">2.0x</span>
-          </div>
-          <input type="range" id="speedSlider" min="0.5" max="6" step="0.5" value="2" class="w-full accent-blue-500 h-2 bg-slate-700 rounded-lg">
+      <!-- Center: Status / Live Recording Pill -->
+      <div id="statusPill" class="flex items-center gap-2 bg-black/55 backdrop-blur-md border border-white/10 px-3.5 py-1.5 rounded-full">
+        <span id="recDotTop" class="w-2 h-2 rounded-full bg-[#00F2EA]"></span>
+        <span id="recTimer" class="text-xs font-semibold tracking-wider font-mono text-white">HD · MP4</span>
+      </div>
+
+      <!-- Right: Direct Save MP4 Pill (Appears when clip ready) or Script Shortcut -->
+      <div class="flex items-center gap-2">
+        <a id="topDownloadBtn" download="teleprompter.mp4" class="hidden items-center gap-1.5 bg-[#00F2EA] text-black text-xs font-extrabold px-3.5 py-1.5 rounded-full shadow-lg shadow-[#00F2EA]/25 active:scale-95 transition">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4"/>
+          </svg>
+          <span id="topDownloadText">Save MP4</span>
+        </a>
+      </div>
+    </div>
+
+    <!-- FLOATING CAPCUT TELEPROMPTER WINDOW -->
+    <div id="prompterWidget" class="absolute left-3 right-14 z-20 rounded-2xl border border-white/15 backdrop-blur-md shadow-2xl transition-opacity duration-200 flex flex-col overflow-hidden" style="top: 64px; background-color: rgba(16, 16, 20, 0.55);">
+      
+      <!-- Prompter Drag & Mini Action Bar -->
+      <div id="prompterHeader" class="flex items-center justify-between px-3 py-2 border-b border-white/10 touch-none cursor-grab active:cursor-grabbing">
+        <div class="flex items-center gap-1.5">
+          <button id="openEditorBtn" class="flex items-center gap-1 bg-white/10 hover:bg-white/20 text-white text-[11px] font-semibold px-2.5 py-1 rounded-full active:scale-95 transition">
+            <svg class="w-3 h-3 text-[#00F2EA]" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
+            </svg>
+            Edit
+          </button>
+          <button id="rewindScriptBtn" class="w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 active:scale-90 transition" title="Back to Start">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/>
+            </svg>
+          </button>
         </div>
 
-        <div>
-          <div class="flex justify-between text-xs text-slate-400 mb-1">
-            <span>Font Size</span>
-            <span id="fontDisplay" class="font-bold text-blue-400">24px</span>
-          </div>
-          <input type="range" id="fontSlider" min="16" max="44" step="2" value="24" class="w-full accent-blue-500 h-2 bg-slate-700 rounded-lg">
+        <!-- Drag Handle Pill -->
+        <div class="flex flex-col items-center py-1 px-3">
+          <div class="w-9 h-1 rounded-full bg-white/35"></div>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <button id="toggleStyleDrawerBtn" class="bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold px-2.5 py-1 rounded-full active:scale-95 transition">
+            Aa
+          </button>
+          <button id="hidePrompterBtn" class="w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 active:scale-90 transition" title="Hide Prompter">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Eye-Line Marker + Scrolling Script Viewport -->
+      <div class="relative">
+        <!-- CapCut Eye-Line Indicator -->
+        <div class="pointer-events-none absolute left-1.5 top-[34%] z-10 flex items-center">
+          <div class="w-1.5 h-1.5 rounded-full bg-[#00F2EA] shadow-[0_0_8px_#00F2EA]"></div>
+        </div>
+
+        <div id="prompterScrollBox" class="no-scrollbar prompter-mask overflow-y-auto px-5" style="height: 210px;">
+          <div class="h-[68px]"></div>
+          <p id="prompterContent" class="font-semibold text-center leading-snug tracking-wide drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)] whitespace-pre-wrap" style="font-size: 24px; color: #FFFFFF;">Tap "Edit" above to paste your script.
+
+Drag this floating window near your front camera so your eyes stay locked on the lens.
+
+Tap Record below—scrolling starts automatically and exports a CapCut-ready MP4!</p>
+          <div class="h-[145px]"></div>
+        </div>
+      </div>
+
+      <!-- Inline CapCut Style Drawer (Toggled by 'Aa') -->
+      <div id="styleDrawer" class="hidden border-t border-white/10 bg-zinc-950/90 px-3.5 py-3 space-y-3 text-xs">
+        <div class="flex items-center gap-3">
+          <span class="w-14 text-zinc-400 font-medium">Speed</span>
+          <input id="speedSlider" type="range" min="0.5" max="6" step="0.5" value="2" class="cc-slider flex-1">
+          <span id="speedLabel" class="w-9 text-right font-bold text-[#00F2EA]">2.0x</span>
+        </div>
+
+        <div class="flex items-center gap-3">
+          <span class="w-14 text-zinc-400 font-medium">Size</span>
+          <input id="fontSlider" type="range" min="16" max="44" step="2" value="24" class="cc-slider flex-1">
+          <span id="fontLabel" class="w-9 text-right font-bold text-white">24</span>
+        </div>
+
+        <div class="flex items-center gap-3">
+          <span class="w-14 text-zinc-400 font-medium">Opacity</span>
+          <input id="opacitySlider" type="range" min="15" max="90" step="5" value="55" class="cc-slider flex-1">
+          <span id="opacityLabel" class="w-9 text-right font-bold text-white">55%</span>
         </div>
 
         <div class="flex items-center justify-between pt-1">
-          <span class="text-xs text-slate-400">Mirror Prompter (Physical Glass)</span>
-          <input type="checkbox" id="mirrorToggle" class="w-4 h-4 accent-blue-600 rounded">
+          <!-- Text Color Swatches -->
+          <div class="flex items-center gap-2">
+            <button data-color="#FFFFFF" class="color-swatch w-5 h-5 rounded-full bg-white ring-2 ring-[#00F2EA] ring-offset-1 ring-offset-zinc-950"></button>
+            <button data-color="#00F2EA" class="color-swatch w-5 h-5 rounded-full bg-[#00F2EA]"></button>
+            <button data-color="#FFD60A" class="color-swatch w-5 h-5 rounded-full bg-[#FFD60A]"></button>
+            <button data-color="#32D74B" class="color-swatch w-5 h-5 rounded-full bg-[#32D74B]"></button>
+            <button data-color="#FF375F" class="color-swatch w-5 h-5 rounded-full bg-[#FF375F]"></button>
+          </div>
+
+          <!-- Size & Align Toggles -->
+          <div class="flex items-center gap-1.5">
+            <button id="alignToggleBtn" class="px-2.5 py-1 rounded-md bg-white/10 text-[11px] font-semibold text-white">Center</button>
+            <button id="boxHeightBtn" class="px-2.5 py-1 rounded-md bg-white/10 text-[11px] font-semibold text-white">Tall</button>
+          </div>
         </div>
       </div>
     </div>
 
-    <button id="launchBtn" class="mt-4 w-full py-4 bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white font-semibold rounded-xl text-lg shadow-lg shadow-blue-600/30 transition">
-      Launch Camera & Prompter
-    </button>
-  </div>
+    <!-- RIGHT VERTICAL CAPCUT TOOL RAIL -->
+    <div id="rightRail" class="absolute right-2.5 top-20 z-20 flex flex-col items-center gap-4 py-2 px-1 transition-opacity duration-200">
+      <!-- Flip Camera -->
+      <button id="flipCamBtn" class="flex flex-col items-center gap-1 active:scale-90 transition">
+        <div class="w-9 h-9 rounded-full bg-black/45 backdrop-blur-md border border-white/10 flex items-center justify-center">
+          <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M20 7h-9m9 0l-3-3m3 3l-3 3M4 17h9m-9 0l3-3m-3 3l3 3"/>
+          </svg>
+        </div>
+        <span class="text-[10px] font-medium text-white/90 drop-shadow">Flip</span>
+      </button>
 
-  <!-- PROMPTER & RECORDING VIEW -->
-  <div id="prompterView" class="hidden relative w-screen h-screen bg-black overflow-hidden">
-    <!-- Camera Preview -->
-    <video id="cameraPreview" autoplay playsinline muted class="absolute inset-0 w-full h-full object-cover transform -scale-x-100 z-0"></video>
+      <!-- Prompter Show/Hide -->
+      <button id="railPrompterBtn" class="flex flex-col items-center gap-1 active:scale-90 transition">
+        <div id="railPrompterIconBox" class="w-9 h-9 rounded-full bg-[#00F2EA]/20 border border-[#00F2EA] backdrop-blur-md flex items-center justify-center">
+          <svg class="w-4 h-4 text-[#00F2EA]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+          </svg>
+        </div>
+        <span class="text-[10px] font-medium text-[#00F2EA] drop-shadow">Prompter</span>
+      </button>
 
-    <!-- Prompter Overlay -->
-    <div id="prompterScrollBox" class="no-scrollbar absolute inset-0 z-10 overflow-y-auto bg-black/45 px-6">
-      <div class="h-[40vh]"></div>
-      <p id="prompterContent" class="text-white font-medium text-center leading-relaxed tracking-wide drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)] max-w-xl mx-auto whitespace-pre-wrap"></p>
-      <div class="h-[60vh]"></div>
+      <!-- Countdown Timer -->
+      <button id="timerToggleBtn" class="flex flex-col items-center gap-1 active:scale-90 transition">
+        <div id="timerIconBox" class="w-9 h-9 rounded-full bg-black/45 backdrop-blur-md border border-white/10 flex items-center justify-center">
+          <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <circle cx="12" cy="13" r="8"/>
+            <path stroke-linecap="round" d="M12 9v4l2.5 2.5M9 2h6"/>
+          </svg>
+        </div>
+        <span id="timerLabel" class="text-[10px] font-medium text-white/90 drop-shadow">Off</span>
+      </button>
+
+      <!-- Mirror Rig Mode -->
+      <button id="mirrorBtn" class="flex flex-col items-center gap-1 active:scale-90 transition">
+        <div id="mirrorIconBox" class="w-9 h-9 rounded-full bg-black/45 backdrop-blur-md border border-white/10 flex items-center justify-center">
+          <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v18M4 7l5 5-5 5V7zm16 0l-5 5 5 5V7z"/>
+          </svg>
+        </div>
+        <span id="mirrorLabel" class="text-[10px] font-medium text-white/90 drop-shadow">Mirror</span>
+      </button>
+
+      <!-- 3x3 Grid -->
+      <button id="gridBtn" class="flex flex-col items-center gap-1 active:scale-90 transition">
+        <div id="gridIconBox" class="w-9 h-9 rounded-full bg-black/45 backdrop-blur-md border border-white/10 flex items-center justify-center">
+          <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 9h18M3 15h18M9 3v18M15 3v18"/>
+          </svg>
+        </div>
+        <span id="gridLabel" class="text-[10px] font-medium text-white/90 drop-shadow">Grid</span>
+      </button>
     </div>
 
-    <!-- Top Bar Controls -->
-    <div class="absolute top-4 left-4 right-4 z-20 flex justify-between items-center pointer-events-none">
-      <button id="exitBtn" class="pointer-events-auto bg-slate-950/80 backdrop-blur text-white text-xs px-3 py-2 rounded-lg border border-slate-700">✕ Exit</button>
+    <!-- BOTTOM CAPCUT SHUTTER DECK -->
+    <div class="absolute bottom-0 inset-x-0 z-30 flex flex-col items-center pb-5 px-6" style="padding-bottom: max(1.25rem, env(safe-area-inset-bottom));">
+      
+      <!-- Quick Speed Pill Bar -->
+      <div class="flex items-center gap-1 bg-black/55 backdrop-blur-md border border-white/10 rounded-full px-1.5 py-1 mb-4">
+        <button data-speed="1" class="speed-pill px-3 py-0.5 rounded-full text-[11px] font-semibold text-white/70 transition">1x</button>
+        <button data-speed="1.5" class="speed-pill px-3 py-0.5 rounded-full text-[11px] font-semibold text-white/70 transition">1.5x</button>
+        <button data-speed="2" class="speed-pill px-3 py-0.5 rounded-full text-[11px] font-bold bg-white/20 text-[#00F2EA] transition">2x</button>
+        <button data-speed="3" class="speed-pill px-3 py-0.5 rounded-full text-[11px] font-semibold text-white/70 transition">3x</button>
+        <button data-speed="4" class="speed-pill px-3 py-0.5 rounded-full text-[11px] font-semibold text-white/70 transition">4x</button>
+      </div>
 
-      <a id="topDownloadBtn" download="teleprompter-recording.mp4" class="hidden pointer-events-auto bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-3.5 py-2 rounded-lg shadow-lg">
-        ⬇ Save MP4
-      </a>
+      <!-- Main Shutter Row -->
+      <div class="w-full max-w-sm flex items-center justify-between">
+        <!-- Left: Thumb Scroll Play / Pause -->
+        <button id="playPauseBtn" class="flex flex-col items-center gap-1 w-16 active:scale-90 transition">
+          <div id="playPauseCircle" class="w-11 h-11 rounded-full bg-zinc-900/85 backdrop-blur-md border border-white/15 flex items-center justify-center shadow-lg">
+            <svg id="playIconSvg" class="w-5 h-5 text-white ml-0.5" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M8 5v14l11-7z"/>
+            </svg>
+            <svg id="pauseIconSvg" class="hidden w-5 h-5 text-[#00F2EA]" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>
+            </svg>
+          </div>
+          <span id="playPauseText" class="text-[10px] font-medium text-zinc-300">Scroll</span>
+        </button>
 
-      <div id="recIndicator" class="hidden bg-red-600 text-white text-xs font-bold px-3 py-1.5 rounded-full flex items-center gap-2 shadow-lg">
-        <span class="w-2 h-2 rounded-full bg-white animate-ping"></span>
-        <span>REC</span>
-        <span id="recTimer" class="font-mono">00:00</span>
+        <!-- Center: Iconic CapCut Morphing Shutter Button -->
+        <button id="recordToggleBtn" class="relative w-20 h-20 rounded-full border-[4px] border-white flex items-center justify-center active:scale-95 transition shadow-[0_0_25px_rgba(0,0,0,0.6)]">
+          <div id="shutterInner" class="w-[62px] h-[62px] rounded-full bg-[#FE2C55] transition-all duration-200 flex items-center justify-center">
+            <span id="savingSpinner" class="hidden text-[10px] font-bold text-white tracking-tight">...</span>
+          </div>
+        </button>
+
+        <!-- Right: Script Editor OR Clip Preview Button -->
+        <div class="w-16 flex justify-center">
+          <button id="bottomScriptBtn" class="flex flex-col items-center gap-1 active:scale-90 transition">
+            <div class="w-11 h-11 rounded-full bg-zinc-900/85 backdrop-blur-md border border-white/15 flex items-center justify-center shadow-lg">
+              <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>
+              </svg>
+            </div>
+            <span class="text-[10px] font-medium text-zinc-300">Script</span>
+          </button>
+
+          <button id="openPreviewBtn" class="hidden flex-col items-center gap-1 active:scale-90 transition">
+            <div class="w-11 h-11 rounded-xl bg-zinc-900 border-2 border-[#00F2EA] flex items-center justify-center shadow-lg relative">
+              <svg class="w-5 h-5 text-[#00F2EA]" fill="currentColor" viewBox="0 0 24 24">
+                <path d="M8 5v14l11-7z"/>
+              </svg>
+              <span class="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-[#00F2EA]"></span>
+            </div>
+            <span class="text-[10px] font-bold text-[#00F2EA]">Preview</span>
+          </button>
+        </div>
       </div>
     </div>
 
-    <!-- Floating Action Bar -->
-    <div class="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 bg-slate-950/90 backdrop-blur-md px-5 py-3 rounded-full border border-slate-700/80 shadow-2xl">
-      <button id="playPauseBtn" class="p-3 rounded-full bg-slate-800 text-white active:scale-90 transition">
-        <span id="playPauseIcon">▶</span>
-      </button>
+    <!-- CAPCUT SCRIPT EDITOR BOTTOM SHEET -->
+    <div id="editorModal" class="hidden absolute inset-0 z-50 bg-black/70 backdrop-blur-sm flex flex-col justify-end">
+      <div class="bg-[#18181C] border-t border-white/10 rounded-t-3xl p-5 flex flex-col h-[78dvh] shadow-2xl">
+        <div class="w-10 h-1 rounded-full bg-white/20 mx-auto mb-3"></div>
+        <div class="flex items-center justify-between pb-3 border-b border-white/10">
+          <div>
+            <h2 class="text-base font-bold text-white">Teleprompter Script</h2>
+            <p id="scriptStats" class="text-[11px] text-zinc-400">0 words · ~0s read</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="clearScriptBtn" class="px-3 py-1.5 rounded-full bg-zinc-800 text-xs font-semibold text-zinc-300 active:scale-95">
+              Clear
+            </button>
+            <button id="saveScriptBtn" class="px-4 py-1.5 rounded-full bg-[#00F2EA] text-xs font-extrabold text-black active:scale-95">
+              Done
+            </button>
+          </div>
+        </div>
 
-      <button id="recordToggleBtn" class="flex items-center gap-2 bg-red-600 text-white font-semibold px-5 py-2.5 rounded-full text-sm shadow-lg shadow-red-600/40 active:scale-95 transition">
-        <span id="recordDot" class="w-3 h-3 rounded-full bg-white"></span>
-        <span id="recordLabel">Record</span>
-      </button>
+        <textarea id="scriptInput" class="w-full flex-1 mt-3 bg-zinc-900/90 border border-white/10 rounded-2xl p-4 text-white placeholder-zinc-500 focus:outline-none focus:border-[#00F2EA] resize-none text-base leading-relaxed" placeholder="Paste or type your script here...">Tap "Edit" above to paste your script.
 
-      <div class="flex items-center bg-slate-800 rounded-full px-2 py-1 border border-slate-700">
-        <button id="speedMinus" class="text-slate-300 px-2 py-1 text-sm font-bold active:scale-90">-</button>
-        <span id="currentSpeedLabel" class="text-xs font-semibold text-blue-400 px-1 min-w-[28px] text-center">2.0x</span>
-        <button id="speedPlus" class="text-slate-300 px-2 py-1 text-sm font-bold active:scale-90">+</button>
+Drag this floating window near your front camera so your eyes stay locked on the lens.
+
+Tap Record below—scrolling starts automatically and exports a CapCut-ready MP4!</textarea>
       </div>
     </div>
+
+    <!-- CAPCUT CLIP PREVIEW & EXPORT MODAL -->
+    <div id="previewModal" class="hidden absolute inset-0 z-50 bg-black flex flex-col">
+      <!-- Top Bar -->
+      <div class="flex items-center justify-between px-4 py-3 bg-zinc-950 border-b border-white/10" style="padding-top: max(0.75rem, env(safe-area-inset-top));">
+        <button id="closePreviewBtn" class="flex items-center gap-1.5 text-xs font-semibold text-zinc-200 bg-zinc-900 px-3 py-2 rounded-full border border-white/10 active:scale-95">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/>
+          </svg>
+          Camera
+        </button>
+        <span id="previewBadge" class="text-xs font-mono text-zinc-400">MP4 Ready</span>
+        <a id="modalDownloadBtn" download="teleprompter.mp4" class="flex items-center gap-1.5 bg-[#00F2EA] text-black text-xs font-extrabold px-4 py-2 rounded-full shadow-lg shadow-[#00F2EA]/20 active:scale-95">
+          Export MP4
+        </a>
+      </div>
+
+      <!-- Recorded Video Player -->
+      <div class="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
+        <video id="recordedPlayback" playsinline class="max-h-full max-w-full object-contain"></video>
+      </div>
+
+      <!-- CapCut Scrubber Timeline Bar -->
+      <div class="bg-zinc-950 border-t border-white/10 px-5 py-4 space-y-2" style="padding-bottom: max(1rem, env(safe-area-inset-bottom));">
+        <div class="flex items-center gap-3">
+          <button id="playbackToggleBtn" class="w-9 h-9 rounded-full bg-zinc-800 flex items-center justify-center text-white active:scale-90">
+            <svg id="pbPlayIcon" class="w-4 h-4 ml-0.5" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+            <svg id="pbPauseIcon" class="hidden w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+          </button>
+          <input id="playbackScrubber" type="range" min="0" max="100" step="0.1" value="0" class="cc-slider flex-1">
+          <span id="playbackTimeLabel" class="text-[11px] font-mono text-zinc-300 min-w-[74px] text-right">00:00 / 00:00</span>
+        </div>
+      </div>
+    </div>
+
   </div>
 
   <script>
-    const setupView = document.getElementById('setupView');
-    const prompterView = document.getElementById('prompterView');
-    const scriptInput = document.getElementById('scriptInput');
-    const speedSlider = document.getElementById('speedSlider');
-    const speedDisplay = document.getElementById('speedDisplay');
-    const fontSlider = document.getElementById('fontSlider');
-    const fontDisplay = document.getElementById('fontDisplay');
-    const mirrorToggle = document.getElementById('mirrorToggle');
-    const launchBtn = document.getElementById('launchBtn');
-    const exitBtn = document.getElementById('exitBtn');
+    // DOM Elements
     const cameraPreview = document.getElementById('cameraPreview');
+    const permissionGate = document.getElementById('permissionGate');
+    const permissionMsg = document.getElementById('permissionMsg');
+    const enableCamBtn = document.getElementById('enableCamBtn');
+    const gridOverlay = document.getElementById('gridOverlay');
+    const countdownOverlay = document.getElementById('countdownOverlay');
+    const countdownNumber = document.getElementById('countdownNumber');
+
+    const topResetBtn = document.getElementById('topResetBtn');
+    const statusPill = document.getElementById('statusPill');
+    const recDotTop = document.getElementById('recDotTop');
+    const recTimer = document.getElementById('recTimer');
+    const topDownloadBtn = document.getElementById('topDownloadBtn');
+    const topDownloadText = document.getElementById('topDownloadText');
+
+    const prompterWidget = document.getElementById('prompterWidget');
+    const prompterHeader = document.getElementById('prompterHeader');
+    const openEditorBtn = document.getElementById('openEditorBtn');
+    const rewindScriptBtn = document.getElementById('rewindScriptBtn');
+    const toggleStyleDrawerBtn = document.getElementById('toggleStyleDrawerBtn');
+    const hidePrompterBtn = document.getElementById('hidePrompterBtn');
     const prompterScrollBox = document.getElementById('prompterScrollBox');
     const prompterContent = document.getElementById('prompterContent');
-    const playPauseBtn = document.getElementById('playPauseBtn');
-    const playPauseIcon = document.getElementById('playPauseIcon');
-    const recordToggleBtn = document.getElementById('recordToggleBtn');
-    const recordLabel = document.getElementById('recordLabel');
-    const recordDot = document.getElementById('recordDot');
-    const recIndicator = document.getElementById('recIndicator');
-    const recTimer = document.getElementById('recTimer');
-    const currentSpeedLabel = document.getElementById('currentSpeedLabel');
-    const speedMinus = document.getElementById('speedMinus');
-    const speedPlus = document.getElementById('speedPlus');
-    const downloadBanner = document.getElementById('downloadBanner');
-    const downloadInfo = document.getElementById('downloadInfo');
-    const downloadBtn = document.getElementById('downloadBtn');
-    const topDownloadBtn = document.getElementById('topDownloadBtn');
+    const styleDrawer = document.getElementById('styleDrawer');
 
+    const speedSlider = document.getElementById('speedSlider');
+    const speedLabel = document.getElementById('speedLabel');
+    const fontSlider = document.getElementById('fontSlider');
+    const fontLabel = document.getElementById('fontLabel');
+    const opacitySlider = document.getElementById('opacitySlider');
+    const opacityLabel = document.getElementById('opacityLabel');
+    const alignToggleBtn = document.getElementById('alignToggleBtn');
+    const boxHeightBtn = document.getElementById('boxHeightBtn');
+    const colorSwatches = document.querySelectorAll('.color-swatch');
+    const speedPills = document.querySelectorAll('.speed-pill');
+
+    const rightRail = document.getElementById('rightRail');
+    const flipCamBtn = document.getElementById('flipCamBtn');
+    const railPrompterBtn = document.getElementById('railPrompterBtn');
+    const railPrompterIconBox = document.getElementById('railPrompterIconBox');
+    const timerToggleBtn = document.getElementById('timerToggleBtn');
+    const timerIconBox = document.getElementById('timerIconBox');
+    const timerLabel = document.getElementById('timerLabel');
+    const mirrorBtn = document.getElementById('mirrorBtn');
+    const mirrorIconBox = document.getElementById('mirrorIconBox');
+    const gridBtn = document.getElementById('gridBtn');
+    const gridIconBox = document.getElementById('gridIconBox');
+
+    const playPauseBtn = document.getElementById('playPauseBtn');
+    const playIconSvg = document.getElementById('playIconSvg');
+    const pauseIconSvg = document.getElementById('pauseIconSvg');
+    const playPauseText = document.getElementById('playPauseText');
+    const recordToggleBtn = document.getElementById('recordToggleBtn');
+    const shutterInner = document.getElementById('shutterInner');
+    const savingSpinner = document.getElementById('savingSpinner');
+    const bottomScriptBtn = document.getElementById('bottomScriptBtn');
+    const openPreviewBtn = document.getElementById('openPreviewBtn');
+
+    const editorModal = document.getElementById('editorModal');
+    const scriptInput = document.getElementById('scriptInput');
+    const scriptStats = document.getElementById('scriptStats');
+    const clearScriptBtn = document.getElementById('clearScriptBtn');
+    const saveScriptBtn = document.getElementById('saveScriptBtn');
+
+    const previewModal = document.getElementById('previewModal');
+    const closePreviewBtn = document.getElementById('closePreviewBtn');
+    const previewBadge = document.getElementById('previewBadge');
+    const modalDownloadBtn = document.getElementById('modalDownloadBtn');
+    const recordedPlayback = document.getElementById('recordedPlayback');
+    const playbackToggleBtn = document.getElementById('playbackToggleBtn');
+    const pbPlayIcon = document.getElementById('pbPlayIcon');
+    const pbPauseIcon = document.getElementById('pbPauseIcon');
+    const playbackScrubber = document.getElementById('playbackScrubber');
+    const playbackTimeLabel = document.getElementById('playbackTimeLabel');
+
+    // App State
     let stream = null;
+    let facingMode = 'user';
     let isScrolling = false;
+    let isUserTouchingPrompter = false;
     let isRecording = false;
-    let scrollSpeed = 2;
+    let isCountingDown = false;
+    let cancelCountdownFlag = false;
+    let scrollSpeed = 2.0;
+    let countdownSec = 0; // 0 | 3 | 10
+    let isPrompterVisible = true;
+    let isMirrored = false;
+    let isGridVisible = false;
+    let isTallBox = false;
+    let isCenteredText = true;
+
     let timerInterval = null;
     let recStartTime = 0;
     let activeStopHandler = null;
     let lastBlobUrl = null;
+    let lastClipDurationSec = 0;
 
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const withTimeout = (promise, ms) => Promise.race([
@@ -155,43 +503,234 @@ Your front camera displays behind the script so you maintain eye contact while r
       new Promise((_, reject) => setTimeout(() => reject(new Error('Operation timed out')), ms))
     ]);
 
-    speedSlider.addEventListener('input', (e) => {
-      scrollSpeed = parseFloat(e.target.value);
-      speedDisplay.textContent = `${scrollSpeed.toFixed(1)}x`;
-      currentSpeedLabel.textContent = `${scrollSpeed.toFixed(1)}x`;
+    // Camera Initialization
+    async function initCamera(targetFacing = facingMode) {
+      try {
+        if (stream) {
+          stream.getTracks().forEach((t) => t.stop());
+          stream = null;
+        }
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: targetFacing, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: true
+        });
+        facingMode = targetFacing;
+        cameraPreview.srcObject = stream;
+        cameraPreview.style.transform = facingMode === 'user' ? 'scaleX(-1)' : 'none';
+        await cameraPreview.play();
+        permissionGate.classList.add('hidden');
+      } catch (err) {
+        console.warn('Camera start requires permission:', err);
+        permissionGate.classList.remove('hidden');
+        permissionMsg.textContent = 'Tap below and allow Camera & Microphone permissions to start recording.';
+      }
+    }
+
+    enableCamBtn.addEventListener('click', () => initCamera(facingMode));
+    initCamera('user');
+
+    // Delta-time Fractional Teleprompter Scroll Engine (consistent on 60Hz/90Hz/120Hz phones)
+    let lastFrameTs = performance.now();
+    let scrollRemainder = 0;
+
+    function scrollLoop(now) {
+      const dt = Math.min(0.1, (now - lastFrameTs) / 1000);
+      lastFrameTs = now;
+
+      if (isScrolling && !isUserTouchingPrompter && prompterScrollBox && isPrompterVisible) {
+        const pxPerSec = scrollSpeed * 38;
+        scrollRemainder += pxPerSec * dt;
+        const wholePx = Math.trunc(scrollRemainder);
+        if (wholePx >= 1) {
+          prompterScrollBox.scrollTop += wholePx;
+          scrollRemainder -= wholePx;
+        }
+      }
+      requestAnimationFrame(scrollLoop);
+    }
+    requestAnimationFrame(scrollLoop);
+
+    prompterScrollBox.addEventListener('pointerdown', () => { isUserTouchingPrompter = true; });
+    window.addEventListener('pointerup', () => { isUserTouchingPrompter = false; });
+    window.addEventListener('pointercancel', () => { isUserTouchingPrompter = false; });
+
+    function setScrollingState(active) {
+      isScrolling = active;
+      playIconSvg.classList.toggle('hidden', active);
+      pauseIconSvg.classList.toggle('hidden', !active);
+      playPauseText.textContent = active ? 'Pause' : 'Scroll';
+    }
+
+    playPauseBtn.addEventListener('click', () => setScrollingState(!isScrolling));
+
+    rewindScriptBtn.addEventListener('click', () => { prompterScrollBox.scrollTop = 0; });
+    topResetBtn.addEventListener('click', () => { prompterScrollBox.scrollTop = 0; });
+
+    // Draggable Floating Teleprompter Window
+    let dragStartY = 0;
+    let widgetStartTop = 64;
+    let isDraggingPrompter = false;
+
+    prompterHeader.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      isDraggingPrompter = true;
+      dragStartY = e.clientY;
+      widgetStartTop = prompterWidget.offsetTop;
+      prompterHeader.setPointerCapture(e.pointerId);
+    });
+
+    prompterHeader.addEventListener('pointermove', (e) => {
+      if (!isDraggingPrompter) return;
+      const deltaY = e.clientY - dragStartY;
+      const maxTop = Math.max(56, window.innerHeight - prompterWidget.offsetHeight - 150);
+      const nextTop = Math.min(maxTop, Math.max(52, widgetStartTop + deltaY));
+      prompterWidget.style.top = `${nextTop}px`;
+    });
+
+    prompterHeader.addEventListener('pointerup', () => { isDraggingPrompter = false; });
+    prompterHeader.addEventListener('pointercancel', () => { isDraggingPrompter = false; });
+
+    // Style Drawer & Controls
+    toggleStyleDrawerBtn.addEventListener('click', () => {
+      styleDrawer.classList.toggle('hidden');
+    });
+
+    function updateSpeed(val) {
+      scrollSpeed = Math.min(6, Math.max(0.5, parseFloat(val)));
+      speedSlider.value = scrollSpeed;
+      speedLabel.textContent = `${scrollSpeed.toFixed(1)}x`;
+      speedPills.forEach((pill) => {
+        const match = Math.abs(parseFloat(pill.dataset.speed) - scrollSpeed) < 0.05;
+        pill.className = match
+          ? 'speed-pill px-3 py-0.5 rounded-full text-[11px] font-bold bg-white/20 text-[#00F2EA] transition'
+          : 'speed-pill px-3 py-0.5 rounded-full text-[11px] font-semibold text-white/70 transition';
+      });
+      updateScriptStats();
+    }
+
+    speedSlider.addEventListener('input', (e) => updateSpeed(e.target.value));
+    speedPills.forEach((pill) => {
+      pill.addEventListener('click', () => updateSpeed(pill.dataset.speed));
     });
 
     fontSlider.addEventListener('input', (e) => {
-      fontDisplay.textContent = `${e.target.value}px`;
+      const sz = parseInt(e.target.value, 10);
+      fontLabel.textContent = sz;
+      prompterContent.style.fontSize = `${sz}px`;
     });
 
-    speedMinus.addEventListener('click', () => {
-      scrollSpeed = Math.max(0.5, scrollSpeed - 0.5);
-      speedSlider.value = scrollSpeed;
-      speedDisplay.textContent = `${scrollSpeed.toFixed(1)}x`;
-      currentSpeedLabel.textContent = `${scrollSpeed.toFixed(1)}x`;
+    opacitySlider.addEventListener('input', (e) => {
+      const pct = parseInt(e.target.value, 10);
+      opacityLabel.textContent = `${pct}%`;
+      prompterWidget.style.backgroundColor = `rgba(16, 16, 20, ${pct / 100})`;
     });
 
-    speedPlus.addEventListener('click', () => {
-      scrollSpeed = Math.min(6, scrollSpeed + 0.5);
-      speedSlider.value = scrollSpeed;
-      speedDisplay.textContent = `${scrollSpeed.toFixed(1)}x`;
-      currentSpeedLabel.textContent = `${scrollSpeed.toFixed(1)}x`;
+    colorSwatches.forEach((swatch) => {
+      swatch.addEventListener('click', () => {
+        prompterContent.style.color = swatch.dataset.color;
+        colorSwatches.forEach((s) => s.classList.remove('ring-2', 'ring-[#00F2EA]', 'ring-offset-1', 'ring-offset-zinc-950'));
+        swatch.classList.add('ring-2', 'ring-[#00F2EA]', 'ring-offset-1', 'ring-offset-zinc-950');
+      });
     });
 
-    function scrollStep() {
-      if (isScrolling && prompterScrollBox) {
-        prompterScrollBox.scrollTop += scrollSpeed * 0.75;
-      }
-      requestAnimationFrame(scrollStep);
+    alignToggleBtn.addEventListener('click', () => {
+      isCenteredText = !isCenteredText;
+      prompterContent.classList.toggle('text-center', isCenteredText);
+      prompterContent.classList.toggle('text-left', !isCenteredText);
+      alignToggleBtn.textContent = isCenteredText ? 'Center' : 'Left';
+    });
+
+    boxHeightBtn.addEventListener('click', () => {
+      isTallBox = !isTallBox;
+      prompterScrollBox.style.height = isTallBox ? '320px' : '210px';
+      boxHeightBtn.textContent = isTallBox ? 'Compact' : 'Tall';
+    });
+
+    // Right Rail Controls
+    function setPrompterVisibility(visible) {
+      isPrompterVisible = visible;
+      prompterWidget.classList.toggle('hidden', !visible);
+      railPrompterIconBox.className = visible
+        ? 'w-9 h-9 rounded-full bg-[#00F2EA]/20 border border-[#00F2EA] backdrop-blur-md flex items-center justify-center'
+        : 'w-9 h-9 rounded-full bg-black/45 border border-white/10 backdrop-blur-md flex items-center justify-center';
     }
-    requestAnimationFrame(scrollStep);
+
+    hidePrompterBtn.addEventListener('click', () => setPrompterVisibility(false));
+    railPrompterBtn.addEventListener('click', () => setPrompterVisibility(!isPrompterVisible));
+
+    flipCamBtn.addEventListener('click', async () => {
+      if (isRecording) return;
+      const next = facingMode === 'user' ? 'environment' : 'user';
+      await initCamera(next);
+    });
+
+    timerToggleBtn.addEventListener('click', () => {
+      countdownSec = countdownSec === 0 ? 3 : countdownSec === 3 ? 10 : 0;
+      timerLabel.textContent = countdownSec === 0 ? 'Off' : `${countdownSec}s`;
+      const active = countdownSec > 0;
+      timerIconBox.className = active
+        ? 'w-9 h-9 rounded-full bg-[#00F2EA]/20 border border-[#00F2EA] backdrop-blur-md flex items-center justify-center'
+        : 'w-9 h-9 rounded-full bg-black/45 border border-white/10 backdrop-blur-md flex items-center justify-center';
+    });
+
+    mirrorBtn.addEventListener('click', () => {
+      isMirrored = !isMirrored;
+      prompterScrollBox.style.transform = isMirrored ? 'scaleX(-1)' : 'none';
+      mirrorIconBox.className = isMirrored
+        ? 'w-9 h-9 rounded-full bg-[#00F2EA]/20 border border-[#00F2EA] backdrop-blur-md flex items-center justify-center'
+        : 'w-9 h-9 rounded-full bg-black/45 border border-white/10 backdrop-blur-md flex items-center justify-center';
+    });
+
+    gridBtn.addEventListener('click', () => {
+      isGridVisible = !isGridVisible;
+      gridOverlay.classList.toggle('hidden', !isGridVisible);
+      gridIconBox.className = isGridVisible
+        ? 'w-9 h-9 rounded-full bg-[#00F2EA]/20 border border-[#00F2EA] backdrop-blur-md flex items-center justify-center'
+        : 'w-9 h-9 rounded-full bg-black/45 border border-white/10 backdrop-blur-md flex items-center justify-center';
+    });
+
+    // Script Editor Sheet
+    function updateScriptStats() {
+      const text = scriptInput.value.trim();
+      const words = text ? text.split(/\s+/).length : 0;
+      const wpm = 130 * (scrollSpeed / 2);
+      const sec = Math.round((words / wpm) * 60);
+      scriptStats.textContent = `${words} words · ~${sec}s read at ${scrollSpeed.toFixed(1)}x`;
+    }
+
+    function openScriptEditor() {
+      if (isRecording) return;
+      updateScriptStats();
+      editorModal.classList.remove('hidden');
+      scriptInput.focus();
+    }
+
+    openEditorBtn.addEventListener('click', openScriptEditor);
+    bottomScriptBtn.addEventListener('click', openScriptEditor);
+    scriptInput.addEventListener('input', updateScriptStats);
+    clearScriptBtn.addEventListener('click', () => {
+      scriptInput.value = '';
+      updateScriptStats();
+      scriptInput.focus();
+    });
+
+    saveScriptBtn.addEventListener('click', () => {
+      prompterContent.textContent = scriptInput.value || ' ';
+      prompterScrollBox.scrollTop = 0;
+      editorModal.classList.add('hidden');
+      setPrompterVisibility(true);
+    });
+
+    // Formatting & Recording UI Helpers
+    function formatClock(secFloat) {
+      const total = Math.max(0, Math.round(secFloat));
+      const m = String(Math.floor(total / 60)).padStart(2, '0');
+      const s = String(total % 60).padStart(2, '0');
+      return `${m}:${s}`;
+    }
 
     function formatDuration(ms) {
-      const totalSec = Math.max(1, Math.round(ms / 1000));
-      const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
-      const secs = String(totalSec % 60).padStart(2, '0');
-      return `${mins}:${secs}`;
+      return formatClock(Math.max(1, Math.round(ms / 1000)));
     }
 
     function startTimer() {
@@ -199,9 +738,7 @@ Your front camera displays behind the script so you maintain eye contact while r
       recTimer.textContent = '00:00';
       timerInterval = setInterval(() => {
         const elapsed = Math.floor((performance.now() - recStartTime) / 1000);
-        const m = String(Math.floor(elapsed / 60)).padStart(2, '0');
-        const s = String(elapsed % 60).padStart(2, '0');
-        recTimer.textContent = `${m}:${s}`;
+        recTimer.textContent = formatClock(elapsed);
       }, 250);
     }
 
@@ -214,26 +751,26 @@ Your front camera displays behind the script so you maintain eye contact while r
     function setRecordingUI(active) {
       if (active) {
         isRecording = true;
-        isScrolling = true;
-        playPauseIcon.textContent = '❚❚';
-        recordLabel.textContent = 'Stop';
-        recordToggleBtn.classList.replace('bg-red-600', 'bg-slate-200');
-        recordToggleBtn.classList.replace('text-white', 'text-slate-950');
-        recordDot.classList.replace('bg-white', 'bg-red-600');
-        recordDot.classList.remove('rounded-full');
-        recIndicator.classList.remove('hidden');
+        setScrollingState(true);
+        styleDrawer.classList.add('hidden');
+        rightRail.classList.add('opacity-0', 'pointer-events-none');
         topDownloadBtn.classList.add('hidden');
+        topDownloadBtn.classList.remove('flex');
+
+        // Morph CapCut shutter into rounded red stop square
+        shutterInner.className = 'w-8 h-8 rounded-lg bg-[#FE2C55] transition-all duration-200 flex items-center justify-center';
+        recDotTop.className = 'w-2.5 h-2.5 rounded-full bg-[#FE2C55] animate-ping';
+        statusPill.classList.replace('bg-black/55', 'bg-[#FE2C55]/25');
         startTimer();
       } else {
         isRecording = false;
-        isScrolling = false;
-        playPauseIcon.textContent = '▶';
-        recordLabel.textContent = 'Record';
-        recordToggleBtn.classList.replace('bg-slate-200', 'bg-red-600');
-        recordToggleBtn.classList.replace('text-slate-950', 'text-white');
-        recordDot.classList.replace('bg-red-600', 'bg-white');
-        recordDot.classList.add('rounded-full');
-        recIndicator.classList.add('hidden');
+        setScrollingState(false);
+        rightRail.classList.remove('opacity-0', 'pointer-events-none');
+
+        shutterInner.className = 'w-[62px] h-[62px] rounded-full bg-[#FE2C55] transition-all duration-200 flex items-center justify-center';
+        recDotTop.className = 'w-2 h-2 rounded-full bg-[#00F2EA]';
+        statusPill.classList.replace('bg-[#FE2C55]/25', 'bg-black/55');
+        recTimer.textContent = 'HD · MP4';
       }
     }
 
@@ -241,23 +778,98 @@ Your front camera displays behind the script so you maintain eye contact while r
       if (lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
       const url = URL.createObjectURL(blob);
       lastBlobUrl = url;
+      lastClipDurationSec = Math.max(1, durationMs / 1000);
 
       const formatted = formatDuration(durationMs);
       const filename = `teleprompter-${Date.now()}.${ext}`;
 
-      downloadBtn.href = url;
-      downloadBtn.download = filename;
-      downloadBtn.textContent = `Save Video (.${ext})`;
-      downloadInfo.textContent = `Recording ready (${formatted})!`;
-      downloadBanner.classList.remove('hidden');
-
       topDownloadBtn.href = url;
       topDownloadBtn.download = filename;
-      topDownloadBtn.textContent = `⬇ Save .${ext.toUpperCase()} (${formatted})`;
+      topDownloadText.textContent = `Save .${ext.toUpperCase()} (${formatted})`;
       topDownloadBtn.classList.remove('hidden');
+      topDownloadBtn.classList.add('flex');
+
+      modalDownloadBtn.href = url;
+      modalDownloadBtn.download = filename;
+      modalDownloadBtn.textContent = `Save .${ext.toUpperCase()}`;
+      previewBadge.textContent = `${ext.toUpperCase()} · ${formatted}`;
+
+      recordedPlayback.src = url;
+      recordedPlayback.load();
+
+      bottomScriptBtn.classList.add('hidden');
+      openPreviewBtn.classList.remove('hidden');
+      openPreviewBtn.classList.add('flex');
     }
 
-    // Normalizes AudioData to f32-planar with clean 0-based timestamps
+    // Preview & Timeline Scrubber Modal
+    openPreviewBtn.addEventListener('click', () => {
+      if (!lastBlobUrl || isRecording) return;
+      previewModal.classList.remove('hidden');
+      recordedPlayback.currentTime = 0;
+      recordedPlayback.play().catch(() => {});
+    });
+
+    closePreviewBtn.addEventListener('click', () => {
+      recordedPlayback.pause();
+      previewModal.classList.add('hidden');
+    });
+
+    playbackToggleBtn.addEventListener('click', () => {
+      if (recordedPlayback.paused) recordedPlayback.play();
+      else recordedPlayback.pause();
+    });
+
+    recordedPlayback.addEventListener('play', () => {
+      pbPlayIcon.classList.add('hidden');
+      pbPauseIcon.classList.remove('hidden');
+    });
+
+    recordedPlayback.addEventListener('pause', () => {
+      pbPlayIcon.classList.remove('hidden');
+      pbPauseIcon.classList.add('hidden');
+    });
+
+    recordedPlayback.addEventListener('timeupdate', () => {
+      const dur = Number.isFinite(recordedPlayback.duration) && recordedPlayback.duration > 0
+        ? recordedPlayback.duration
+        : lastClipDurationSec;
+      const cur = recordedPlayback.currentTime || 0;
+      playbackScrubber.value = dur > 0 ? (cur / dur) * 100 : 0;
+      playbackTimeLabel.textContent = `${formatClock(cur)} / ${formatClock(dur)}`;
+    });
+
+    playbackScrubber.addEventListener('input', (e) => {
+      const dur = Number.isFinite(recordedPlayback.duration) && recordedPlayback.duration > 0
+        ? recordedPlayback.duration
+        : lastClipDurationSec;
+      if (dur > 0) {
+        recordedPlayback.currentTime = (parseFloat(e.target.value) / 100) * dur;
+      }
+    });
+
+    //Countdown Helper
+    async function runCountdown(seconds) {
+      if (seconds <= 0) return true;
+      isCountingDown = true;
+      cancelCountdownFlag = false;
+      countdownOverlay.classList.remove('hidden');
+
+      for (let i = seconds; i >= 1; i--) {
+        if (cancelCountdownFlag) break;
+        countdownNumber.textContent = i;
+        countdownNumber.classList.remove('animate-countdown');
+        void countdownNumber.offsetWidth;
+        countdownNumber.classList.add('animate-countdown');
+        await sleep(950);
+      }
+
+      countdownOverlay.classList.add('hidden');
+      isCountingDown = false;
+      return !cancelCountdownFlag;
+    }
+
+    // MP4 Audio Normalizer & Fallback Header Patcher
     function normalizeAudioData(audioData, timestampUs) {
       const numChannels = audioData.numberOfChannels;
       const numFrames = audioData.numberOfFrames;
@@ -279,7 +891,6 @@ Your front camera displays behind the script so you maintain eye contact while r
       });
     }
 
-    // Patches mvhd, tkhd, mdhd, and mehd duration atoms in MediaRecorder MP4 blobs
     function patchMp4Duration(buffer, durationMs) {
       const view = new DataView(buffer);
       let mvhdTimescale = 1000;
@@ -336,11 +947,7 @@ Your front camera displays behind the script so you maintain eye contact while r
         }
       }
 
-      try {
-        walkBoxes(0, buffer.byteLength);
-      } catch (e) {
-        console.warn('MP4 header patch skipped:', e);
-      }
+      try { walkBoxes(0, buffer.byteLength); } catch (_) {}
       return buffer;
     }
 
@@ -386,7 +993,6 @@ Your front camera displays behind the script so you maintain eye contact while r
         const width = Math.max(16, Math.floor(rawW / 16) * 16);
         const height = Math.max(16, Math.floor(rawH / 16) * 16);
 
-        // Always draw onto a 2D canvas to convert Android AHardwareBuffer textures into RGBA frames
         const frameCanvas = document.createElement('canvas');
         frameCanvas.width = width;
         frameCanvas.height = height;
@@ -452,7 +1058,6 @@ Your front camera displays behind the script so you maintain eye contact while r
             muxer.addVideoChunk(chunk, meta);
           },
           error: (e) => {
-            console.error('VideoEncoder error:', e);
             encoderFailed = true;
             lastEncoderError = e;
           }
@@ -468,7 +1073,6 @@ Your front camera displays behind the script so you maintain eye contact while r
         const audioEncoder = new AudioEncoder({
           output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
           error: (e) => {
-            console.error('AudioEncoder error:', e);
             encoderFailed = true;
             lastEncoderError = e;
           }
@@ -480,7 +1084,6 @@ Your front camera displays behind the script so you maintain eye contact while r
           bitrate: 128_000
         });
 
-        // Encode initial frame and audio packet at timestamp 0 to verify encoder health before starting UI
         const basePerfMs = performance.now();
         let lastVideoTsUs = 0;
         let totalAudioSamples = 0;
@@ -552,7 +1155,7 @@ Your front camera displays behind the script so you maintain eye contact while r
           const durationMs = stopTimer();
           setRecordingUI(false);
           recordToggleBtn.disabled = true;
-          recordLabel.textContent = 'Saving...';
+          savingSpinner.classList.remove('hidden');
 
           try {
             recVideoTrack.stop();
@@ -580,15 +1183,13 @@ Your front camera displays behind the script so you maintain eye contact while r
             }
 
             muxer.finalize();
-            const buffer = muxer.target.buffer;
-            const blob = new Blob([buffer], { type: 'video/mp4' });
+            const blob = new Blob([muxer.target.buffer], { type: 'video/mp4' });
             publishDownload(blob, 'mp4', durationMs);
           } catch (err) {
-            console.error('Stop finalization error:', err);
             alert('Unable to finalize video file: ' + (err?.message || 'Encoder error'));
           } finally {
+            savingSpinner.classList.add('hidden');
             recordToggleBtn.disabled = false;
-            recordLabel.textContent = 'Record';
           }
         };
       } catch (setupErr) {
@@ -600,7 +1201,7 @@ Your front camera displays behind the script so you maintain eye contact while r
       }
     }
 
-    // Fallback Recorder: Single-cluster MediaRecorder with full MP4 duration header patching
+    // Fallback Recorder
     function startFallbackRecorder(mediaStream) {
       const preferredTypes = [
         'video/mp4;codecs=avc1,mp4a.40.2',
@@ -623,7 +1224,7 @@ Your front camera displays behind the script so you maintain eye contact while r
         const durationMs = stopTimer();
         setRecordingUI(false);
         recordToggleBtn.disabled = true;
-        recordLabel.textContent = 'Saving...';
+        savingSpinner.classList.remove('hidden');
 
         try {
           await new Promise((resolve) => {
@@ -644,40 +1245,28 @@ Your front camera displays behind the script so you maintain eye contact while r
 
           publishDownload(rawBlob, ext, durationMs);
         } finally {
+          savingSpinner.classList.add('hidden');
           recordToggleBtn.disabled = false;
-          recordLabel.textContent = 'Record';
         }
       };
     }
 
-    launchBtn.addEventListener('click', async () => {
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
-          audio: true
-        });
-        cameraPreview.srcObject = stream;
-        await cameraPreview.play();
-
-        prompterContent.textContent = scriptInput.value;
-        prompterContent.style.fontSize = `${fontSlider.value}px`;
-        prompterScrollBox.style.transform = mirrorToggle.checked ? 'scaleX(-1)' : 'none';
-        prompterScrollBox.scrollTop = 0;
-
-        setupView.classList.add('hidden');
-        prompterView.classList.remove('hidden');
-      } catch (err) {
-        alert("Camera and microphone permissions are required to launch the prompter.");
-      }
-    });
-
-    playPauseBtn.addEventListener('click', () => {
-      isScrolling = !isScrolling;
-      playPauseIcon.textContent = isScrolling ? '❚❚' : '▶';
-    });
-
+    // Main Shutter Button Handler
     recordToggleBtn.addEventListener('click', async () => {
+      if (isCountingDown) {
+        cancelCountdownFlag = true;
+        return;
+      }
+
+      if (!stream) {
+        await initCamera(facingMode);
+        if (!stream) return;
+      }
+
       if (!isRecording) {
+        const proceed = await runCountdown(countdownSec);
+        if (!proceed) return;
+
         try {
           await startWebCodecsMp4Recorder(stream);
         } catch (err) {
@@ -689,22 +1278,6 @@ Your front camera displays behind the script so you maintain eye contact while r
         activeStopHandler = null;
         await stopFn();
       }
-    });
-
-    exitBtn.addEventListener('click', async () => {
-      if (isRecording && activeStopHandler) {
-        const stopFn = activeStopHandler;
-        activeStopHandler = null;
-        await stopFn();
-      }
-      isScrolling = false;
-      playPauseIcon.textContent = '▶';
-      if (stream) {
-        stream.getTracks().forEach(t => t.stop());
-        stream = null;
-      }
-      prompterView.classList.add('hidden');
-      setupView.classList.remove('hidden');
     });
   </script>
 </body>
